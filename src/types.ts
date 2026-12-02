@@ -28,6 +28,10 @@ export interface ReferencedDevice {
    * referencing entities on this device are filtered out of future
    * scans. Toggleable via `home_insights/set_device_managed`. */
   managed: boolean;
+  /** Server v1.25+: user unplugged this device on purpose. Offline-type
+   * detectors skip it until it's back online, then the flag clears
+   * itself. Toggle via `home_insights/set_device_offline_expected`. */
+  offline_expected?: boolean;
 }
 
 export interface Insight {
@@ -141,6 +145,9 @@ export interface AutomationLink {
   id?: string;
   /** Deep-link URL into HA's automation editor. Only present when id is set. */
   url?: string;
+  /** Server v1.25+: "true" when the user marked the insight as already
+   * automated by hand (no automation to link to). */
+  user_marked?: string;
 }
 
 export type PrivacyMode = "off" | "local" | "cloud";

@@ -2538,6 +2538,17 @@ if (!customElements.get("bulk-area-assign-dialog")) {
 
 const CARD_PROTOCOL_VERSION = 1;
 const DEFAULT_MAX_ROWS = 8;
+/** Mirrors lib/offline_expected.OFFLINE_DETECTORS on the server. The
+ *  "Offline on purpose" button only shows on insights from these. */
+const OFFLINE_DETECTORS = new Set([
+    "unavailable_device_fixit",
+    "critical_device_offline",
+    "orphan_device",
+    "reboot_loop",
+]);
+/** Mirrors store.USER_AUTOMATED_MARKER: pseudo automation id in
+ *  conflicts_with when the user marked an insight as already automated. */
+const USER_AUTOMATED_MARKER = "_user_marked";
 class HaInsightsCard extends i {
     constructor() {
         super(...arguments);
@@ -2669,6 +2680,13 @@ class HaInsightsCard extends i {
         /** v1.1: insight ids whose cohort_members list is currently shown
          *  expanded. Click "▸ show N" to toggle. Per-row state; not persisted. */
         this._expandedCohorts = new Set();
+        /** v1.10.20: group section keys the user has EXPANDED beyond the
+         *  default top-N preview. Groups with >GROUP_COLLAPSE_LIMIT items
+         *  start collapsed (only top N visible + "Show all M ↓" footer);
+         *  clicking the footer adds the key to this set and the full list
+         *  renders. Not persisted across page reloads — that would surprise
+         *  users who hide a noisy section and forget. */
+        this._expandedGroups = new Set();
         /** v1.2.6 — Open flag for the standalone <bulk-area-assign-dialog>
          *  component. State lives INSIDE the dialog (so it's portable to HA
          *  core); the card just toggles the open flag. */
@@ -2768,6 +2786,12 @@ class HaInsightsCard extends i {
             }
         };
     }
+    /** v1.10.20: when a group has > this many items, collapse by default
+     *  to a preview of the top N. Tuned for the typical triage workflow:
+     *  5 items per detector section is enough to see the highest-
+     *  confidence picks, dismiss/apply them, and rescan — without
+     *  scrolling past 50 long-tail items to reach the next detector. */
+    static { this.GROUP_COLLAPSE_LIMIT = 5; }
     // v1.2.9: `_wired` removed. Used to gate the initial fetch, but
     // it was also a "we've talked to HA" signal we tracked manually —
     // which can drift from reality (subscription died but flag still
@@ -3044,6 +3068,44 @@ class HaInsightsCard extends i {
       background: var(--secondary-background-color, rgba(0, 0, 0, 0.02));
       border-bottom: 1px solid var(--divider-color, rgba(0, 0, 0, 0.06));
     }
+    /* v1.10.20 — clickable group header w/ chevron when a section can
+       be collapsed/expanded. Plain headers (≤GROUP_COLLAPSE_LIMIT items)
+       look the same as before. */
+    .group-header.collapsible {
+      cursor: pointer;
+      user-select: none;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .group-header.collapsible:hover {
+      background: var(--secondary-background-color, rgba(0, 0, 0, 0.05));
+    }
+    .group-header .group-chevron {
+      display: inline-block;
+      transition: transform 0.12s ease-out;
+      font-size: 0.9em;
+    }
+    .group-header.collapsible.expanded .group-chevron {
+      transform: rotate(90deg);
+    }
+    /* "Show all N ↓" / "Collapse ↑" footer button at the bottom of a
+       collapsed section. */
+    .group-show-more {
+      padding: 8px 16px;
+      font-size: 0.85em;
+      color: var(--primary-color, #4c6ef5);
+      background: var(--card-background-color, transparent);
+      cursor: pointer;
+      border: none;
+      width: 100%;
+      text-align: left;
+      border-bottom: 1px solid var(--divider-color, rgba(0, 0, 0, 0.06));
+      font-family: inherit;
+    }
+    .group-show-more:hover {
+      background: var(--secondary-background-color, rgba(0, 0, 0, 0.03));
+    }
     .row {
       padding: 12px 16px;
       border-bottom: 1px solid var(--divider-color, rgba(0, 0, 0, 0.08));
@@ -3280,6 +3342,13 @@ class HaInsightsCard extends i {
     }
     button.action:hover:not(:disabled) {
       background: var(--secondary-background-color, rgba(0, 0, 0, 0.04));
+    }
+    /* v1.10.15 — a11y: visible keyboard focus on every action button.
+       Desktop bulk-triage users rely on Tab/Shift+Tab; without a ring
+       you genuinely can't tell which button has focus. */
+    button.action:focus-visible {
+      outline: 2px solid var(--primary-color);
+      outline-offset: 2px;
     }
     button.action:disabled {
       opacity: 0.5;
@@ -3822,6 +3891,95 @@ class HaInsightsCard extends i {
     }
     .audit-raw-payload pre {
       max-height: 240px;
+      overflow: auto;
+      font-size: 0.78em;
+      background: var(--code-editor-background-color, var(--secondary-background-color, #f5f5f5));
+      padding: 8px;
+      border-radius: 4px;
+      margin-top: 6px;
+    }
+    /* v1.10.17 — generic structured-fields renderer for any insight
+       kind without a specialized card-body. Replaces the raw JSON dump
+       fallback that users reported on long-tail kinds (frequency_anomaly,
+       manual_habit, habitual_override, etc.). */
+    .structured-fields {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      margin-top: 8px;
+    }
+    .structured-fields .sf-prose {
+      color: var(--primary-text-color);
+      line-height: 1.45;
+      white-space: pre-wrap;
+    }
+    .structured-fields .sf-subject {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 14px;
+      background: var(--primary-color, #4c6ef5);
+      color: var(--text-primary-color, #fff);
+      font-size: 0.92em;
+      text-decoration: none;
+      font-weight: 500;
+    }
+    .structured-fields .sf-subject:hover {
+      filter: brightness(1.1);
+    }
+    .structured-fields .sf-section-label {
+      font-size: 0.78em;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--secondary-text-color);
+      margin: 0 0 4px 0;
+      font-weight: 600;
+    }
+    .structured-fields .sf-rows {
+      display: grid;
+      grid-template-columns: max-content 1fr;
+      gap: 6px 14px;
+      align-items: baseline;
+    }
+    .structured-fields .sf-rows dt {
+      color: var(--secondary-text-color);
+      font-size: 0.9em;
+      white-space: nowrap;
+    }
+    .structured-fields .sf-rows dd {
+      margin: 0;
+      color: var(--primary-text-color);
+      font-size: 0.95em;
+      overflow-wrap: anywhere;
+    }
+    .structured-fields .sf-rows dd code {
+      background: var(--secondary-background-color, #f5f5f5);
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 0.92em;
+    }
+    .structured-fields .sf-observations {
+      margin: 0;
+      padding-left: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .structured-fields .sf-observations li {
+      color: var(--primary-text-color);
+      font-size: 0.92em;
+    }
+    .structured-fields .sf-raw-disclosure {
+      margin-top: 4px;
+    }
+    .structured-fields .sf-raw-disclosure summary {
+      cursor: pointer;
+      font-size: 0.82em;
+      color: var(--secondary-text-color);
+    }
+    .structured-fields .sf-raw-disclosure pre {
+      max-height: 280px;
       overflow: auto;
       font-size: 0.78em;
       background: var(--code-editor-background-color, var(--secondary-background-color, #f5f5f5));
@@ -6181,6 +6339,13 @@ class HaInsightsCard extends i {
         // bookkeeping. The server-side writer (v1.5.34) strips the same
         // keys before write — this is the visual equivalent.
         const view = this._stripPrivateKeys(rawView);
+        // v1.10.17: pick a renderer based on payload_format. The JSON-dump
+        // view is correct for "automation" / "blueprint" (the user reviews
+        // what will be written) but unhelpful for "report" and unspecialized
+        // "card" insights — those get the structured-fields renderer below.
+        const useStructured = !editing
+            && insight.payload_format !== "automation"
+            && insight.payload_format !== "blueprint";
         return b `
       <div class="payload-edit">
         <button
@@ -6204,8 +6369,322 @@ class HaInsightsCard extends i {
                 ? b `<div class="payload-error">${parseError}</div>`
                 : A}
           `
-            : b `<pre>${JSON.stringify(view, null, 2)}</pre>`}
+            : useStructured
+                ? this._renderStructuredFields(insight, view)
+                : b `<pre>${JSON.stringify(view, null, 2)}</pre>`}
     `;
+    }
+    /** v1.10.17 — generic structured-fields renderer for any payload
+     *  without a specialized card body. Replaces the raw JSON dump that
+     *  fell through for 20+ detector kinds (long_tail, frequency_anomaly,
+     *  manual_habit, habitual_override, presence_inference, etc.).
+     *
+     *  Extracts:
+     *    - subject:          entity_id (linked via more-info popup)
+     *    - prose:            rationale / description / summary
+     *    - observations:     array of structured findings or strings
+     *    - remaining fields: scalar / array values, humanised + labelled
+     *    - escape hatch:     "Show raw JSON" disclosure for power users
+     *
+     *  Keys already represented in the insight envelope (confidence,
+     *  detector, area, maturity) are skipped to avoid duplication with
+     *  the row-meta pills above. Same for entity_id when it's the subject.
+     */
+    _renderStructuredFields(insight, payload) {
+        // Subject: prefer fingerprint's entity_id (canonical) but fall back
+        // to payload-level entity_id / subject_entity_id when missing.
+        const fp = (insight.fingerprint ?? {});
+        const subjectEntityId = fp.entity_id
+            ?? payload.entity_id
+            ?? payload.subject_entity_id
+            ?? null;
+        // Prose: collect the first non-empty narrative field. Many detectors
+        // emit one of these; some emit several with subtly different roles.
+        const proseFields = [
+            "rationale",
+            "description",
+            "summary",
+            "explanation",
+            "advice",
+        ];
+        const proseChunks = [];
+        for (const key of proseFields) {
+            const value = payload[key];
+            if (typeof value === "string" && value.trim().length > 0) {
+                proseChunks.push({
+                    label: this._humaniseKey(key),
+                    text: value.trim(),
+                });
+            }
+        }
+        // Observations: array of {kind, summary, ...} or array of strings.
+        const observationsRaw = payload.observations;
+        const observations = [];
+        if (Array.isArray(observationsRaw)) {
+            for (const obs of observationsRaw) {
+                if (typeof obs === "string") {
+                    observations.push(b `<li>${obs}</li>`);
+                }
+                else if (obs && typeof obs === "object") {
+                    const obsObj = obs;
+                    const summary = obsObj.summary
+                        ?? obsObj.text
+                        ?? obsObj.message;
+                    const obsKind = obsObj.kind;
+                    // Render summary line + selected key=value pairs underneath.
+                    const inlineFields = Object.entries(obsObj)
+                        .filter(([k, v]) => k !== "summary"
+                        && k !== "text"
+                        && k !== "message"
+                        && k !== "kind"
+                        && v !== null
+                        && v !== undefined
+                        && (typeof v !== "object" || Array.isArray(v)))
+                        .slice(0, 4); // cap to keep rows compact
+                    observations.push(b `
+            <li>
+              ${summary
+                        ? b `<span>${summary}</span>`
+                        : obsKind
+                            ? b `<code>${obsKind}</code>`
+                            : A}
+              ${inlineFields.length
+                        ? b `<span style="color: var(--secondary-text-color); margin-left: 6px;">
+                    ${inlineFields
+                            .map(([k, v]) => `${this._humaniseKey(k)}: ${this._formatScalar(v)}`)
+                            .join(" · ")}
+                  </span>`
+                        : A}
+            </li>
+          `);
+                }
+            }
+        }
+        // Remaining scalar / array fields, in detector-supplied order.
+        // Skip the ones we've already promoted above + envelope-duplicates.
+        const skipKeys = new Set([
+            "entity_id",
+            "subject_entity_id",
+            "rationale",
+            "description",
+            "summary",
+            "explanation",
+            "advice",
+            "observations",
+            // Envelope duplicates (already shown in row-meta pills):
+            "confidence",
+            "detector",
+            "kind",
+            "title",
+            "area_id",
+            "maturity",
+            // Internal / formatting noise:
+            "type", // Lovelace card type
+        ]);
+        const scalarRows = [];
+        for (const [key, value] of Object.entries(payload)) {
+            if (skipKeys.has(key))
+                continue;
+            if (value === null || value === undefined)
+                continue;
+            if (typeof value === "string" && value.trim().length === 0)
+                continue;
+            scalarRows.push({ label: this._humaniseKey(key), value });
+        }
+        return b `
+      <div class="structured-fields">
+        ${subjectEntityId
+            ? b `
+              <a
+                class="sf-subject"
+                href="#"
+                @click=${(e) => {
+                e.preventDefault();
+                this._openMoreInfo(subjectEntityId);
+            }}
+                title="Open ${subjectEntityId}"
+              >📄 ${subjectEntityId}</a>
+            `
+            : A}
+        ${proseChunks.map((chunk) => b `
+            <div>
+              <div class="sf-section-label">${chunk.label}</div>
+              <div class="sf-prose">${chunk.text}</div>
+            </div>
+          `)}
+        ${observations.length
+            ? b `
+              <div>
+                <div class="sf-section-label">
+                  Observations (${observations.length})
+                </div>
+                <ul class="sf-observations">
+                  ${observations}
+                </ul>
+              </div>
+            `
+            : A}
+        ${scalarRows.length
+            ? b `
+              <div>
+                <div class="sf-section-label">Details</div>
+                <dl class="sf-rows">
+                  ${scalarRows.map((row) => b `
+                      <dt>${row.label}</dt>
+                      <dd>${this._renderStructuredValue(row.value)}</dd>
+                    `)}
+                </dl>
+              </div>
+            `
+            : A}
+        <details class="sf-raw-disclosure">
+          <summary>Show raw payload (debug)</summary>
+          <pre>${JSON.stringify(payload, null, 2)}</pre>
+        </details>
+      </div>
+    `;
+    }
+    /** v1.10.17 — fire the standard HA `hass-more-info` event so the
+     *  host dialog opens the entity's more-info popup. Used by clickable
+     *  entity_id rows in the structured-fields fallback renderer. */
+    _openMoreInfo(entityId) {
+        if (!entityId)
+            return;
+        this.dispatchEvent(new CustomEvent("hass-more-info", {
+            detail: { entityId },
+            bubbles: true,
+            composed: true,
+        }));
+    }
+    /** v1.10.17 — convert snake_case / camelCase keys to "Title Case"
+     *  display labels. Includes a few hand-mapped overrides for keys
+     *  that would otherwise expand awkwardly (e.g. "iot_class"). */
+    _humaniseKey(key) {
+        const overrides = {
+            iot_class: "IoT class",
+            bssid: "BSSID",
+            ssid: "SSID",
+            rssi: "RSSI",
+            dbm: "dBm",
+            ap_mac: "AP MAC",
+            mac: "MAC",
+            url: "URL",
+            uuid: "UUID",
+            id: "ID",
+            yaml: "YAML",
+            json: "JSON",
+            ha: "HA",
+        };
+        if (overrides[key])
+            return overrides[key];
+        return key
+            .replace(/_/g, " ")
+            .replace(/([a-z])([A-Z])/g, "$1 $2")
+            .split(" ")
+            .map((word) => overrides[word.toLowerCase()]
+            ? overrides[word.toLowerCase()]
+            : word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+            .join(" ");
+    }
+    /** Convert a scalar (or short array) into a readable inline string.
+     *  Used for compact observation summaries. */
+    _formatScalar(value) {
+        if (value === null || value === undefined)
+            return "—";
+        if (typeof value === "boolean")
+            return value ? "yes" : "no";
+        if (typeof value === "number") {
+            // Integer or short float — leave alone.
+            return Number.isInteger(value) ? `${value}` : value.toFixed(2);
+        }
+        if (typeof value === "string")
+            return value;
+        if (Array.isArray(value)) {
+            if (value.length === 0)
+                return "(empty)";
+            if (value.length <= 3)
+                return value.map((v) => this._formatScalar(v)).join(", ");
+            return `${value.slice(0, 3).map((v) => this._formatScalar(v)).join(", ")} + ${value.length - 3} more`;
+        }
+        return JSON.stringify(value);
+    }
+    /** Pretty-render a single payload value as a <dd> body. Strings get
+     *  italic / code formatting based on heuristics; numbers stay plain;
+     *  arrays expand into comma-separated items; objects fall back to a
+     *  compact JSON snippet. */
+    _renderStructuredValue(value) {
+        if (value === null || value === undefined) {
+            return b `<span style="color: var(--secondary-text-color);">—</span>`;
+        }
+        if (typeof value === "boolean") {
+            return b `${value ? "✓ yes" : "✗ no"}`;
+        }
+        if (typeof value === "number") {
+            return b `${Number.isInteger(value) ? value : value.toFixed(2)}`;
+        }
+        if (typeof value === "string") {
+            // ISO timestamp: render as relative + absolute
+            if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) {
+                try {
+                    const d = new Date(value);
+                    return b `<span title="${value}">${d.toLocaleString()}</span>`;
+                }
+                catch {
+                    return b `${value}`;
+                }
+            }
+            // entity_id pattern: highlight as code, click → more-info
+            if (/^[a-z_]+\.[a-z0-9_]+$/.test(value)) {
+                return b `<code
+          style="cursor: pointer; text-decoration: underline; text-decoration-style: dotted;"
+          @click=${() => this._openMoreInfo(value)}
+          title="Open ${value}"
+        >${value}</code>`;
+            }
+            // URL: render as link
+            if (/^https?:\/\//.test(value) || value.startsWith("/")) {
+                return b `<a href="${value}" target="_top">${value}</a>`;
+            }
+            return b `${value}`;
+        }
+        if (Array.isArray(value)) {
+            if (value.length === 0) {
+                return b `<span style="color: var(--secondary-text-color);">(empty list)</span>`;
+            }
+            // Short array of strings: comma list.
+            if (value.every((v) => typeof v === "string" || typeof v === "number")) {
+                return b `${value.join(", ")}`;
+            }
+            // Array of objects: dump count + collapsed disclosure.
+            return b `
+        <details>
+          <summary>${value.length} items</summary>
+          <pre style="font-size: 0.82em; margin-top: 4px;">
+${JSON.stringify(value, null, 2)}
+          </pre>
+        </details>
+      `;
+        }
+        if (typeof value === "object") {
+            const entries = Object.entries(value);
+            if (entries.length === 0) {
+                return b `<span style="color: var(--secondary-text-color);">(empty)</span>`;
+            }
+            if (entries.length <= 4) {
+                return b `${entries
+                    .map(([k, v]) => `${this._humaniseKey(k)}: ${this._formatScalar(v)}`)
+                    .join(" · ")}`;
+            }
+            return b `
+        <details>
+          <summary>${entries.length} fields</summary>
+          <pre style="font-size: 0.82em; margin-top: 4px;">
+${JSON.stringify(value, null, 2)}
+          </pre>
+        </details>
+      `;
+        }
+        return b `${String(value)}`;
     }
     /** v1.2.16 — drop top-level keys prefixed with `_` from the YAML
      *  preview. Detectors stash internal metadata under `_manual_habit`,
@@ -6493,6 +6972,77 @@ class HaInsightsCard extends i {
     }
     /** Bucket insights by the configured group_by key. Returns ordered
      *  pairs so the render can produce stable section ordering. */
+    /** v1.10.20 — render one group section with collapse/expand for
+     *  sections above the GROUP_COLLAPSE_LIMIT threshold.
+     *
+     *  Behaviour:
+     *    - <=GROUP_COLLAPSE_LIMIT items: header + all rows. Plain look,
+     *      no chevron — there's nothing to collapse.
+     *    - >GROUP_COLLAPSE_LIMIT items: clickable header with chevron.
+     *      Collapsed = top N rows + "Show all M ↓" footer button.
+     *      Expanded = all rows + "Show less ↑" footer button.
+     *
+     *  Default is collapsed. Per-session state in _expandedGroups; not
+     *  persisted across reloads. */
+    _renderGroupSection(key, items) {
+        const total = items.length;
+        const limit = HaInsightsCard.GROUP_COLLAPSE_LIMIT;
+        const expandable = total > limit;
+        const expanded = this._expandedGroups.has(key);
+        const visible = !expandable || expanded ? items : items.slice(0, limit);
+        const out = [];
+        if (expandable) {
+            out.push(b `
+        <div
+          class="group-header collapsible ${expanded ? "expanded" : ""}"
+          role="button"
+          tabindex="0"
+          aria-expanded=${expanded}
+          @click=${() => this._toggleGroup(key)}
+          @keydown=${(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    this._toggleGroup(key);
+                }
+            }}
+          title=${expanded
+                ? `Collapse ${key} back to top ${limit}`
+                : `${total - limit} more hidden — click to expand`}
+        >
+          <span class="group-chevron">▸</span>
+          <span>${key} (${total})</span>
+        </div>
+      `);
+        }
+        else {
+            out.push(b `<div class="group-header">${key} (${total})</div>`);
+        }
+        out.push(...visible.map((i) => this._renderRow(i)));
+        if (expandable) {
+            out.push(b `
+        <button
+          class="group-show-more"
+          type="button"
+          @click=${() => this._toggleGroup(key)}
+        >
+          ${expanded
+                ? b `▴ Show less`
+                : b `▾ Show all ${total} ${key} (${total - limit} more)`}
+        </button>
+      `);
+        }
+        return out;
+    }
+    /** v1.10.20 — toggle a group's expanded state. Triggers reactive
+     *  re-render via @state on _expandedGroups. */
+    _toggleGroup(key) {
+        const next = new Set(this._expandedGroups);
+        if (next.has(key))
+            next.delete(key);
+        else
+            next.add(key);
+        this._expandedGroups = next;
+    }
     _grouped(rows) {
         const key = this._config.group_by ?? "none";
         if (key === "none")
@@ -7173,9 +7723,11 @@ class HaInsightsCard extends i {
       <h4>Devices</h4>
       <div class="managed-devices">
         <p style="margin-top:0; color: var(--secondary-text-color); font-size: 0.92em;">
-          Mark a device "managed externally" to stop surfacing patterns
-          from it. Different from automatic device-managed detection
-          — this is your explicit assertion.
+          <strong>Suppress device</strong> kills ALL future suggestions from
+          this device, every detector. Use for devices that just aren't
+          relevant to HA (vendor app schedules them, etc.). Broader than
+          <em>Retire</em> (which only blocks this one fingerprint) or
+          <em>Dismiss</em> (one-off "not now").
         </p>
         <ul style="list-style: none; padding: 0; margin: 0;">
           ${devices.map((d) => b `
@@ -7184,16 +7736,25 @@ class HaInsightsCard extends i {
                 <strong>${d.name}</strong>
                 <span style="color: var(--secondary-text-color); font-size: 0.85em; margin-left: 6px;">${d.device_id.slice(0, 8)}…</span>
               </span>
+              ${OFFLINE_DETECTORS.has(insight.detector)
+            ? b `<button
+                    class="pill-action"
+                    title=${d.offline_expected
+                ? "Offline alerts for this device are paused. Click to resume them now."
+                : "You unplugged this on purpose. Pauses offline alerts for this device until it comes back online, then they resume on their own. Other detectors are not affected."}
+                    @click=${() => this._setDeviceOfflineExpected(d.device_id, !d.offline_expected)}
+                  >${d.offline_expected ? "Resume offline alerts" : "Offline on purpose"}</button>`
+            : A}
               ${d.managed
             ? b `<button
                     class="pill-action"
                     style="background: var(--warning-color, #ef6c00); color: white; border-color: var(--warning-color, #ef6c00);"
-                    title="Currently suppressed. Click to restore — future patterns from this device will surface again."
+                    title="Currently suppressed across ALL detectors. Click to restore — future patterns from this device will surface again."
                     @click=${() => this._setDeviceManaged(d.device_id, false)}
                   >✓ Suppressed — restore</button>`
             : b `<button
                     class="pill-action"
-                    title="Stop surfacing future insights from this device. Existing insights stay until next scan."
+                    title="Stop surfacing future insights from this device, across EVERY detector. Existing insights stay until the next scan. Reversible — click again to restore."
                     @click=${() => this._setDeviceManaged(d.device_id, true)}
                   >🔇 Suppress device</button>`}
             </li>
@@ -7201,6 +7762,71 @@ class HaInsightsCard extends i {
         </ul>
       </div>
     `;
+    }
+    /** #116 follow-up: flag a device as offline on purpose (or clear it).
+     *  Flagging hides this device's offline-type insights right away, the
+     *  same thing the server does on the next list; un-flagging refreshes
+     *  so they come back. */
+    async _setDeviceOfflineExpected(deviceId, expected) {
+        if (!this.hass)
+            return;
+        try {
+            await this.hass.connection.sendMessagePromise({
+                type: "home_insights/set_device_offline_expected",
+                device_id: deviceId,
+                expected,
+            });
+            if (expected) {
+                this._insights = this._insights.filter((i) => !(OFFLINE_DETECTORS.has(i.detector) &&
+                    (i.referenced_devices ?? []).some((d) => d.device_id === deviceId)));
+                this._toast = "Offline alerts paused for this device until it's back online.";
+            }
+            else {
+                window.dispatchEvent(new CustomEvent("ha-insights-refresh"));
+                this._toast = "Offline alerts resumed for this device.";
+            }
+        }
+        catch (err) {
+            this._toast = `Failed: ${this._asMessage(err)}`;
+        }
+    }
+    /** #114 follow-up: mark (or unmark) an insight as already automated
+     *  by hand. Optimistic: add/remove the user marker so the pill and
+     *  the "hide already automated" filter react immediately. */
+    async _setUserAutomated(insight, automated) {
+        if (!this.hass)
+            return;
+        this._busyId = insight.id;
+        try {
+            await this.hass.connection.sendMessagePromise({
+                type: "home_insights/set_user_automated",
+                insight_id: insight.id,
+                automated,
+            });
+            const marker = USER_AUTOMATED_MARKER;
+            this._insights = this._insights.map((i) => {
+                if (i.id !== insight.id)
+                    return i;
+                const conflicts = i.conflicts_with.filter((c) => c !== marker);
+                const links = (i.conflicts_with_links ?? []).filter((l) => !l.user_marked);
+                return automated
+                    ? {
+                        ...i,
+                        conflicts_with: [...conflicts, marker],
+                        conflicts_with_links: [...links, { alias: "Marked by you", user_marked: "true" }],
+                    }
+                    : { ...i, conflicts_with: conflicts, conflicts_with_links: links };
+            });
+            this._toast = automated
+                ? "Marked as already automated. It stays marked on future scans."
+                : "Unmarked. It can be suggested as an automation again.";
+        }
+        catch (err) {
+            this._failModal(`Mark failed: ${this._asMessage(err)}`);
+        }
+        finally {
+            this._busyId = undefined;
+        }
     }
     /** Toggle a device's managed-externally flag. Optimistic UI: flip
      *  the local insight's `referenced_devices[].managed` immediately,
@@ -8077,16 +8703,26 @@ class HaInsightsCard extends i {
         </div>
       </div>
       <div class="dialog-footer">
-        <button class="action" ?disabled=${busy} @click=${() => this._dismiss(insight)}>
+        <button
+          class="action"
+          ?disabled=${busy}
+          title="One-off 'not now'. Hidden from the panel, but the pattern can resurface on a future scan if it persists. Use Snooze for a known temporary skip, Retire for a permanent decision."
+          @click=${() => this._dismiss(insight)}
+        >
           Dismiss
         </button>
-        <button class="action" ?disabled=${busy} @click=${() => this._snooze(insight)}>
+        <button
+          class="action"
+          ?disabled=${busy}
+          title="Hide for 7 days. After that, the next scan can re-emit this insight. For when you'll deal with it later — e.g. 'I'm travelling this week'."
+          @click=${() => this._snooze(insight)}
+        >
           Snooze 7d
         </button>
         <button
           class="action retire"
           ?disabled=${busy}
-          title="Permanently retire this suggestion — won't appear again unless un-retired from the history view"
+          title="Permanent 'don't auto-suggest' for THIS specific suggestion-fingerprint. The same entity can still produce different findings from other detectors. Reversible from the history view."
           @click=${() => this._retire(insight)}
         >
           Retire
@@ -8129,9 +8765,18 @@ class HaInsightsCard extends i {
      */
     _hasSpecializedCardRenderer(insight) {
         const payload = (insight.payload ?? {});
+        const kind = payload.kind;
         return !!(payload._state_shift ||
             payload._physical_device_link ||
-            payload._location_proposal);
+            payload._location_proposal ||
+            payload._wifi_find ||
+            // v1.10.16 — v1.14.x detectors dispatch by `kind` instead of
+            // payload._key. Without these branches users saw the raw JSON
+            // dump (reported 2026-05-20 on Kogan92 unavailable_device_fixit).
+            kind === "unavailable_device_fixit" ||
+            kind === "reboot_loop" ||
+            kind === "hardware_suggestion" ||
+            kind === "stale_automation");
     }
     _renderCardBody(insight) {
         const payload = (insight.payload ?? {});
@@ -8144,7 +8789,232 @@ class HaInsightsCard extends i {
         if (payload._location_proposal) {
             return this._renderLocationProposalBody(insight, payload._location_proposal);
         }
+        if (payload._wifi_find) {
+            return this._renderWifiFindBody(insight, payload._wifi_find);
+        }
+        const kind = payload.kind;
+        if (kind === "unavailable_device_fixit") {
+            return this._renderUnavailableDeviceFixItBody(insight, payload);
+        }
+        if (kind === "reboot_loop") {
+            return this._renderRebootLoopBody(insight, payload);
+        }
+        if (kind === "hardware_suggestion") {
+            return this._renderHardwareSuggestionBody(insight, payload);
+        }
+        if (kind === "stale_automation") {
+            return this._renderStaleAutomationBody(insight, payload);
+        }
         return A;
+    }
+    /** v1.10.16 — generic "fix it" body shared by unavailable_device_fixit,
+     *  reboot_loop and other v1.14.x kinds. They emit similar payload
+     *  fields (deeplink + suggested_actions + observations); share the
+     *  rendering primitives instead of duplicating them four times. */
+    _renderFixItBlock(payload) {
+        const deeplinkUrl = payload.deeplink_url;
+        const deeplinkLabel = payload.deeplink_label;
+        const suggestedActions = payload.suggested_actions ?? [];
+        return b `
+      ${deeplinkUrl
+            ? b `<a class="action primary" href=${deeplinkUrl} target="_top"
+            style="text-decoration: none; display: inline-block;
+                   margin-top: 12px; padding: 8px 14px;">
+            ${deeplinkLabel ?? "Open integration"} →
+          </a>`
+            : A}
+      ${suggestedActions.length
+            ? b `<div style="margin-top: 14px;">
+            <strong>Try these in order:</strong>
+            <ol style="margin: 8px 0 0 0; padding-left: 22px;
+                       line-height: 1.45;">
+              ${suggestedActions.map((a) => b `<li style="margin-bottom: 6px;">${a}</li>`)}
+            </ol>
+          </div>`
+            : A}
+    `;
+    }
+    /** v1.10.16 — UnavailableDeviceFixItDetector (v1.14.0) */
+    _renderUnavailableDeviceFixItBody(insight, payload) {
+        const confidencePct = Math.round(insight.confidence * 100);
+        const hours = payload.hours_unavailable;
+        const friendly = payload.friendly_name ??
+            payload.entity_id ??
+            "?";
+        const integration = payload.integration ?? "—";
+        const currentState = payload.current_state ?? "unavailable";
+        const durationLabel = hours == null
+            ? "—"
+            : hours < 48
+                ? `${hours} hours`
+                : `${Math.round(hours / 24)} days`;
+        return b `
+      <div class="dialog-body">
+        ${this._renderModalError()}
+        <div class="row-meta">
+          <span class="pill">confidence ${confidencePct}%</span>
+          <span class="pill" style="background: rgba(244, 67, 54, 0.15);
+                                    color: var(--error-color, #c62828);">
+            ${currentState}
+          </span>
+        </div>
+        <h4 style="margin: 6px 0 0 0;">${friendly}</h4>
+        <div style="color: var(--secondary-text-color); font-size: 0.95em;
+                    margin-top: 4px;">
+          Stuck unavailable for <strong>${durationLabel}</strong> ·
+          integration: <code>${integration}</code>
+        </div>
+        ${insight.explanation
+            ? b `<div class="explanation" style="margin-top: 10px;">
+              ${insight.explanation}
+            </div>`
+            : A}
+        ${this._renderFixItBlock(payload)}
+      </div>
+    `;
+    }
+    /** v1.10.16 — RebootLoopDetector (v1.14.1) */
+    _renderRebootLoopBody(insight, payload) {
+        const confidencePct = Math.round(insight.confidence * 100);
+        const friendly = payload.friendly_name ??
+            payload.entity_id ??
+            "?";
+        const flipsCount = payload.flips_count;
+        const lookbackDays = payload.lookback_days;
+        const gapHuman = payload.median_gap_human ?? "—";
+        const cv = payload.cv;
+        const integration = payload.integration ?? "—";
+        return b `
+      <div class="dialog-body">
+        ${this._renderModalError()}
+        <div class="row-meta">
+          <span class="pill">confidence ${confidencePct}%</span>
+          <span class="pill">reboot loop</span>
+        </div>
+        <h4 style="margin: 6px 0 0 0;">${friendly}</h4>
+        <div style="color: var(--secondary-text-color); font-size: 0.95em;
+                    margin-top: 4px;">
+          ${flipsCount ?? "?"} availability flips in
+          ${lookbackDays ?? "?"} d · median gap
+          <strong>${gapHuman}</strong>
+          ${cv != null ? b ` · CV ${cv.toFixed(2)}` : A}
+          · integration: <code>${integration}</code>
+        </div>
+        ${insight.explanation
+            ? b `<div class="explanation" style="margin-top: 10px;">
+              ${insight.explanation}
+            </div>`
+            : A}
+        ${this._renderFixItBlock(payload)}
+      </div>
+    `;
+    }
+    /** v1.10.16 — HardwareSuggestionDetector (v1.14.2) */
+    _renderHardwareSuggestionBody(insight, payload) {
+        const confidencePct = Math.round(insight.confidence * 100);
+        const category = payload.hardware_category ?? "?";
+        const areaName = payload.area_name ?? "?";
+        const rationale = payload.rationale ?? "";
+        const unlocks = payload.unlocks ?? [];
+        const disclaimer = payload.non_commercial_disclaimer ?? "";
+        return b `
+      <div class="dialog-body">
+        ${this._renderModalError()}
+        <div class="row-meta">
+          <span class="pill">confidence ${confidencePct}%</span>
+          <span class="pill">hardware gap</span>
+        </div>
+        <h4 style="margin: 6px 0 0 0;">
+          Consider adding a ${category} to ${areaName}
+        </h4>
+        ${rationale
+            ? b `<div style="margin-top: 8px;">${rationale}</div>`
+            : A}
+        ${unlocks.length
+            ? b `<div style="margin-top: 12px;">
+              <strong>Would unlock:</strong>
+              <div style="display: flex; flex-wrap: wrap; gap: 6px;
+                          margin-top: 6px;">
+                ${unlocks.map((u) => b `<span class="pill" style="background:
+                      rgba(76, 175, 80, 0.18); color: var(--success-color);">
+                      ${u}
+                    </span>`)}
+              </div>
+            </div>`
+            : A}
+        ${disclaimer
+            ? b `<div style="margin-top: 14px; padding: 8px 12px;
+                              background: var(--secondary-background-color);
+                              border-radius: 6px; font-size: 0.88em;
+                              color: var(--secondary-text-color);">
+              ${disclaimer}
+            </div>`
+            : A}
+      </div>
+    `;
+    }
+    /** v1.10.16 — StaleAutomationDetector */
+    _renderStaleAutomationBody(insight, payload) {
+        const confidencePct = Math.round(insight.confidence * 100);
+        const friendly = payload.friendly_name ??
+            payload.entity_id ??
+            "?";
+        const daysIdle = payload.days_idle;
+        const lastTriggered = payload.last_triggered_iso;
+        return b `
+      <div class="dialog-body">
+        ${this._renderModalError()}
+        <div class="row-meta">
+          <span class="pill">confidence ${confidencePct}%</span>
+          <span class="pill">stale automation</span>
+        </div>
+        <h4 style="margin: 6px 0 0 0;">${friendly}</h4>
+        <div style="color: var(--secondary-text-color); font-size: 0.95em;
+                    margin-top: 4px;">
+          ${daysIdle != null ? b `Idle ${daysIdle} days` : A}
+          ${lastTriggered
+            ? b ` · last triggered ${lastTriggered.slice(0, 10)}`
+            : A}
+        </div>
+        ${insight.explanation
+            ? b `<div class="explanation" style="margin-top: 10px;">
+              ${insight.explanation}
+            </div>`
+            : A}
+      </div>
+    `;
+    }
+    /** v1.10.16 — WifiFindDetector (v1.18.0) */
+    _renderWifiFindBody(insight, block) {
+        const confidencePct = Math.round(insight.confidence * 100);
+        const entityId = block.entity_id ?? "?";
+        const proposedArea = block.proposed_area_name ?? "?";
+        const apName = block.ap_name ?? "?";
+        const signalDbm = block.signal_dbm;
+        const confidenceTier = block.confidence_tier ?? "?";
+        return b `
+      <div class="dialog-body">
+        ${this._renderModalError()}
+        <div class="row-meta">
+          <span class="pill">confidence ${confidencePct}%</span>
+          <span class="pill">wi-fi location</span>
+        </div>
+        <h4 style="margin: 6px 0 0 0;">
+          Probably in ${proposedArea}
+        </h4>
+        <div style="color: var(--secondary-text-color); font-size: 0.95em;
+                    margin-top: 4px;">
+          <code>${entityId}</code> sees <strong>${apName}</strong>
+          at ${signalDbm} dBm
+          (${confidenceTier.replace(/_/g, " ")})
+        </div>
+        ${insight.explanation
+            ? b `<div class="explanation" style="margin-top: 10px;">
+              ${insight.explanation}
+            </div>`
+            : A}
+      </div>
+    `;
     }
     /** v1.8.2 StateShiftDetector — "Daily-count for X shifted on YYYY-MM-DD." */
     _renderStateShiftBody(insight, block) {
@@ -8448,17 +9318,19 @@ class HaInsightsCard extends i {
         <button
           class="action"
           ?disabled=${busy}
+          title="One-off 'not now'. Hidden from the panel, but the pattern can resurface on a future scan if it persists. Use Snooze for a known temporary skip, Retire for a permanent decision."
           @click=${() => this._dismiss(insight)}
         >Dismiss</button>
         <button
           class="action"
           ?disabled=${busy}
+          title="Hide for 7 days. After that, the next scan can re-emit this insight. For when you'll deal with it later — e.g. 'I'm travelling this week'."
           @click=${() => this._snooze(insight)}
         >Snooze 7d</button>
         <button
           class="action retire"
           ?disabled=${busy}
-          title="Permanently retire this suggestion — won't appear again unless un-retired from the history view"
+          title="Permanent 'don't auto-suggest' for THIS specific suggestion-fingerprint. The same entity can still produce different findings from other detectors. Reversible from the history view."
           @click=${() => this._retire(insight)}
         >Retire</button>
       </div>
@@ -8798,7 +9670,12 @@ class HaInsightsCard extends i {
                             : A}
                 </div>
                 <div class="dialog-footer">
-                  <button class="action" ?disabled=${busy} @click=${() => this._dismiss(insight)}>
+                  <button
+                    class="action"
+                    ?disabled=${busy}
+                    title="One-off 'not now'. Hidden from the panel, but the pattern can resurface on a future scan if it persists. Use Snooze for a known temporary skip, Retire for a permanent decision."
+                    @click=${() => this._dismiss(insight)}
+                  >
                     Dismiss
                   </button>
                   ${insight.applied_at
@@ -8806,6 +9683,7 @@ class HaInsightsCard extends i {
                             : b `<button
                         class="action"
                         ?disabled=${busy}
+                        title="Hide for 7 days. After that, the next scan can re-emit this insight. For when you'll deal with it later — e.g. 'I'm travelling this week'."
                         @click=${() => this._snooze(insight)}
                       >
                         Snooze 7d
@@ -8815,7 +9693,7 @@ class HaInsightsCard extends i {
                             : b `<button
                         class="action retire"
                         ?disabled=${busy}
-                        title="Permanently retire this suggestion — won't appear again unless un-retired from the history view"
+                        title="Permanent 'don't auto-suggest' for THIS specific suggestion-fingerprint. The same entity can still produce different findings from other detectors. Reversible from the history view."
                         @click=${() => this._retire(insight)}
                       >
                         Retire
@@ -8830,6 +9708,29 @@ class HaInsightsCard extends i {
                         ↺ Un-retire
                       </button>`
                             : A}
+                  ${insight.conflicts_with.includes(USER_AUTOMATED_MARKER)
+                            ? b `<button
+                        class="action"
+                        ?disabled=${busy}
+                        title="Remove your 'already automated' mark. The pattern can be suggested as an automation again."
+                        @click=${() => this._setUserAutomated(insight, false)}
+                      >
+                        Unmark automated
+                      </button>`
+                            : !insight.applied_at &&
+                                insight.conflicts_with.length === 0 &&
+                                (insight.kind === "automation_proposal" ||
+                                    insight.payload_format === "automation" ||
+                                    insight.payload_format === "blueprint")
+                                ? b `<button
+                          class="action"
+                          ?disabled=${busy}
+                          title="You already automate this some other way (Node-RED, a script, the device itself). Adds the 'already automated' pill so the hide filter covers it, and keeps it marked on future scans."
+                          @click=${() => this._setUserAutomated(insight, true)}
+                        >
+                          Already automated
+                        </button>`
+                                : A}
                   ${insight.applied_at
                             ? b `<button
                         class="action primary"
@@ -8927,10 +9828,7 @@ class HaInsightsCard extends i {
               </div>
             </div>`
             : this._grouped(rows).flatMap(([key, items]) => key
-                ? [
-                    b `<div class="group-header">${key} (${items.length})</div>`,
-                    ...items.map((i) => this._renderRow(i)),
-                ]
+                ? this._renderGroupSection(key, items)
                 : items.map((i) => this._renderRow(i)))}
         ${this._renderTruncationFooter(rows.length)}
       </ha-card>
@@ -8953,15 +9851,34 @@ class HaInsightsCard extends i {
     `;
     }
     /** v1.2.3 — Footer that says "Showing N of M — +X more → View all".
-     *  Only appears when the dashboard tile is sized to show fewer rows
-     *  than the user actually has. Without it the tile shows 1 insight
-     *  with no hint that 25 more are queued behind "View all" in the
-     *  header. */
+     *  v1.10.16 — when `paginate: true` (set by the panel wrapper) the
+     *  footer renders as a button that fires `ha-insights-card-load-more`
+     *  so the panel can bump its cap and re-render. Without paginate the
+     *  footer is a plain link to /ha-insights, kept for dashboard tiles. */
     _renderTruncationFooter(rendered) {
         const total = this._totalFilteredCount;
         if (total <= rendered)
             return A;
         const hidden = total - rendered;
+        if (this._config.paginate) {
+            const next = Math.min(hidden, 200);
+            return b `
+        <button
+          class="truncation-footer"
+          type="button"
+          style="background: none; cursor: pointer; width: 100%;
+                 border-left: none; border-right: none; border-bottom: none;
+                 font: inherit;"
+          title="Load the next batch of insights"
+          @click=${() => this.dispatchEvent(new CustomEvent("ha-insights-card-load-more", {
+                bubbles: true,
+                composed: true,
+            }))}
+        >
+          Showing ${rendered} of ${total} — load ${next} more ↓
+        </button>
+      `;
+        }
         return b `
       <a class="truncation-footer" href="/ha-insights" title="Open the full HA Insights panel">
         Showing ${rendered} of ${total} — +${hidden} more →
@@ -9113,6 +10030,9 @@ __decorate([
 __decorate([
     r()
 ], HaInsightsCard.prototype, "_expandedCohorts", void 0);
+__decorate([
+    r()
+], HaInsightsCard.prototype, "_expandedGroups", void 0);
 __decorate([
     r()
 ], HaInsightsCard.prototype, "_refineAutomationModal", void 0);

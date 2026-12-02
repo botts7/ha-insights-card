@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.10.21] — 2026-12-02
+
+### Added — "Offline on purpose" and "Already automated" buttons
+
+Needs HA Insights integration v1.25.0 or newer.
+
+- **Offline on purpose**: on an offline-type insight (unavailable,
+  critical device offline, gone silent, reboot loop), each device in
+  the Devices section gets this button. It pauses offline alerts for
+  that device until it's back online, then they resume on their own.
+  Shows as **Resume offline alerts** while paused.
+- **Already automated**: in the insight detail footer, for automation
+  suggestions with no match yet. Adds the "already automated" pill
+  with a "Marked by you" chip so the hide filter covers it. **Unmark
+  automated** reverses it.
+
 ## [1.10.20] — 2026-05-23
 
 ### Added — Per-detector / per-group collapse/expand
