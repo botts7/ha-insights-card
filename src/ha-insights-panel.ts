@@ -18,6 +18,7 @@ import { customElement, property, state } from "lit/decorators.js";
 
 import { HaInsightsCard } from "./ha-insights-card";
 import type { AuditLogCall, CardConfig, HassLite } from "./types";
+import "./components/multi-filter";
 
 // v1.3.4: register a panel-bundled alias of the card so the panel
 // ALWAYS uses the version of HaInsightsCard built INTO this bundle —
@@ -3303,27 +3304,15 @@ export class HaInsightsPanel extends LitElement {
       labelFor?: (v: string) => string,
     ) => {
       if (values.length === 0) return "";
-      return html`<select
-        aria-label=${label}
-        multiple
-        size="1"
-        style="min-width:110px;"
-        @change=${(e: Event) => {
-          const select = e.target as HTMLSelectElement;
-          const picked = Array.from(select.selectedOptions).map((o) => o.value);
-          onChange(picked);
-        }}
-      >
-        <option value="" ?selected=${selected.length === 0}>
-          ${label}: All
-        </option>
-        ${values.map(
-          (v) =>
-            html`<option value=${v} ?selected=${selected.includes(v)}>
-              ${labelFor ? labelFor(v) : v}
-            </option>`,
-        )}
-      </select>`;
+      // Discussion #113: was <select multiple size="1">, which Safari and
+      // Firefox draw as a one-row list box. See components/multi-filter.ts.
+      return html`<hai-multi-filter
+        .label=${label}
+        .options=${values.map((v) => ({ value: v, label: labelFor ? labelFor(v) : v }))}
+        .selected=${selected}
+        @selection-changed=${(e: CustomEvent<{ values: string[] }>) =>
+          onChange(e.detail.values)}
+      ></hai-multi-filter>`;
     };
     return html`<div class="filters" style="padding-top:0;">
       ${renderSelect(
