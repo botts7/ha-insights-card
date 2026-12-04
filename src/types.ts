@@ -328,4 +328,7 @@ export interface HassLite {
       msg: { type: string; [key: string]: unknown },
     ) => Promise<() => void>;
   };
+  /** HA's frontend hass object also exposes callWS (used by the
+   *  managed-device toggle). Declared so the card type-checks. */
+  callWS: <T = unknown>(msg: { type: string; [key: string]: unknown }) => Promise<T>;
 }

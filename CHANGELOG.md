@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.10.22] — 2026-12-04
+
+### Changed
+
+- Insight detail header now says "already automated" (or "already
+  automated (marked by you)") instead of the vague "conflicts".
+
+### Fixed
+
+- Card type-checks cleanly (`tsc --noEmit` had 2 errors: the hass type
+  was missing `callWS`, and the identify-capability map was declared
+  narrower than what it stores). No runtime change.
+
 ## [1.10.21] — 2026-12-02
 
 ### Added — "Offline on purpose" and "Already automated" buttons
