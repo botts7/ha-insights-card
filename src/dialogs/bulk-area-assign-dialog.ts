@@ -359,10 +359,9 @@ export class BulkAreaAssignDialog extends LitElement {
         string,
         { score: number; tier: string; chosen_name: string }
       >();
-      const nextCaps = new Map<
-        string,
-        { method: string; description: string; supported: boolean }
-      >();
+      // Same shape as _identifyCaps (device_class / perturbable /
+      // perturbation_state are optional extras from newer integrations).
+      const nextCaps: typeof this._identifyCaps = new Map();
       const nextDedup = new Map<
         string,
         Array<{ entity_id: string; reason: string; confidence: number }>

@@ -7567,7 +7567,11 @@ ${JSON.stringify(value, null, 2)}
                     <span class="pill">${insight.detector}</span>
                     ${insight.area_id ? html`<span class="pill">${insight.area_id}</span>` : nothing}
                     ${insight.conflicts_with.length > 0
-                      ? html`<span class="pill" style="color: var(--warning-color)">conflicts</span>`
+                      ? html`<span class="pill" style="color: var(--warning-color)">${
+                          insight.conflicts_with.includes(USER_AUTOMATED_MARKER)
+                            ? "already automated (marked by you)"
+                            : "already automated"
+                        }</span>`
                       : nothing}
                   </div>
                   <h4>${this._payloadHeading(insight.payload_format)}</h4>
