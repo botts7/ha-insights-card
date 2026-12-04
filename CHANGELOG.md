@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.10.23] — 2026-12-04
+
+### Fixed — Panel filter dropdowns hard to use (Discussion #113)
+
+The Domain / Area / Floor / Integration / Label / Device class /
+Detector filters were `<select multiple size="1">`. Chrome drew them
+like dropdowns, but Safari and Firefox drew a one-row list box with a
+tiny scrollbar, and picking more than one value needed Ctrl/Cmd-click
+everywhere. They're now a proper dropdown (new `hai-multi-filter`
+component): click to open a checkbox list, tick as many as you like,
+"Clear (show all)" at the top, closes on outside click or Escape. The
+button shows "All", the single value, or "N selected".
+
 ## [1.10.22] — 2026-12-04
 
 ### Changed
