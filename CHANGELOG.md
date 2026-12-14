@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.10.24] — 2026-12-14
+
 ### Fixed — Detail dialog missing Dismiss / Snooze / Retire and device controls
 
 Insights with their own detail layout (unavailable device, reboot loop,
@@ -11,7 +13,8 @@ Devices section. So there was no Dismiss, Snooze or Retire, and the
 "Offline on purpose" and "Suppress device" buttons added in v1.10.21
 never appeared for the offline detectors they were built for. These
 dialogs now show the same footer as every other insight, and the
-Devices section when the insight references a device.
+Devices section when the insight references a device. Thanks to
+@erasmus83 (#44).
 
 ## [1.10.23] — 2026-12-04
 
