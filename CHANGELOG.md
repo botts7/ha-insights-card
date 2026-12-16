@@ -11,7 +11,7 @@ detail dialog ignored it and still said "Stuck unavailable for N days".
 It now says "Unavailable for at least N days" when the flag is set.
 Days are also floored, as the detector's title does, so the dialog no
 longer says 11 days under a title that says 10. Insights from older
-integrations, without the flag, read as before.
+Insights from older integrations, without the flag, keep the old wording; day values now use floor rounding.
 
 ## [1.10.24] — 2026-12-14
 
