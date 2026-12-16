@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Fixed — Unavailable-device dialog showed an exact duration for a lower bound
+
+ha-insights#125 makes the unavailable-device detector say "unavailable for
+at least N days" when its history doesn't reach back to when the entity
+stopped working, and adds `duration_is_lower_bound` to the payload. The
+detail dialog ignored it and still said "Stuck unavailable for N days".
+It now says "Unavailable for at least N days" when the flag is set.
+Days are also floored, as the detector's title does, so the dialog no
+longer says 11 days under a title that says 10. Insights from older
+integrations, without the flag, read as before.
+
 ## [1.10.24] — 2026-12-14
 
 ### Fixed — Detail dialog missing Dismiss / Snooze / Retire and device controls
