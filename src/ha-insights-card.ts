@@ -6794,12 +6794,16 @@ ${JSON.stringify(value, null, 2)}
     const integration = (payload.integration as string | undefined) ?? "—";
     const currentState =
       (payload.current_state as string | undefined) ?? "unavailable";
+    // The integration sets this when its history doesn't reach back to
+    // when the entity stopped working: the duration is a floor. Days
+    // are floored like the integration's title, so the two agree.
+    const lowerBound = payload.duration_is_lower_bound === true;
     const durationLabel =
       hours == null
         ? "—"
         : hours < 48
           ? `${hours} hours`
-          : `${Math.round(hours / 24)} days`;
+          : `${Math.floor(hours / 24)} days`;
     return html`
       <div class="dialog-body">
         ${this._renderModalError()}
@@ -6813,7 +6817,8 @@ ${JSON.stringify(value, null, 2)}
         <h4 style="margin: 6px 0 0 0;">${friendly}</h4>
         <div style="color: var(--secondary-text-color); font-size: 0.95em;
                     margin-top: 4px;">
-          Stuck unavailable for <strong>${durationLabel}</strong> ·
+          ${lowerBound ? "Unavailable for at least" : "Stuck unavailable for"}
+          <strong>${durationLabel}</strong> ·
           integration: <code>${integration}</code>
         </div>
         ${insight.explanation
