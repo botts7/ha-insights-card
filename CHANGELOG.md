@@ -13,7 +13,8 @@ detail dialog ignored it and still said "Stuck unavailable for N days".
 It now says "Unavailable for at least N days" when the flag is set.
 Days are also floored, as the detector's title does, so the dialog no
 longer says 11 days under a title that says 10. Insights from older
-integrations, without the flag, keep the old wording. Thanks to
+integrations, without the flag, keep the old wording, but their day
+count is floored too (263 hours now shows 10 days, not 11). Thanks to
 @erasmus83 (#46).
 
 ## [1.10.24] — 2026-12-14
